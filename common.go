@@ -14,8 +14,11 @@ import (
 var flowLog = logx.Delegating("workflow")
 
 // isCancellationErr 判断错误链是否包含 context 取消/超时。
+// 单源委托 contextx.IsCancellation（2026-11-30 深挖审计收编，pkg#628：
+// 本仓与 k8s/leaderelection 逐字双生 + redisx/concurrency 各一处内联，
+// k8s 侧注释自证「与 workflow 完全同口径」的注释对账就此退役）。
 func isCancellationErr(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	return contextx.IsCancellation(err)
 }
 
 // orBackground 把 nil ctx 兜底为 context.Background()：Run 家族是导出直调入口，
