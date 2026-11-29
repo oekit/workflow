@@ -2,6 +2,10 @@
 
 由 ekit v0.34.0（git.enjoye.top/enjoydream/ekit，冻结维护）拆分而来。所有 notable 变更记录如下。
 
+## [v0.11.6] — 2026-11-30
+
+- - refactor: isCancellationErr 委托 contextx.IsCancellation（pkg#628 消费方迁移，2026-11-30 深挖审计）——与 k8s/leaderelection 逐字双生的判定收敛单源，跨仓注释对账退役。连带地板波：concurrency v0.42.0 / logx v0.14.0 / pkg v0.65.0。
+
 ## [v0.11.5] — 2026-11-23
 
 - build: 依赖地板对齐（矩阵地板波次）——新地板：github.com/oekit/concurrency v0.40.0 github.com/oekit/logx v0.12.1 github.com/oekit/pkg v0.60.0 。零行为变化；已发布产物的 go.mod 地板此前滞后于矩阵登记版本，本版把新地板焊进已发布产物。
