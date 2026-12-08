@@ -1,0 +1,54 @@
+# workflow API 生命周期清单（根模块，单模块单包仓）
+#
+# 口径单源见 oekit/matrix-tools/docs/api-lifecycle-guide.md
+# （三档分级、breaking 定义、since 复算公式、嵌套模块边界与 symbols remove 纪律）。
+#
+# 双面设计（口径与 registry / pkg / logx / core / bootstrap / network 的
+# api-lifecycle.yaml 同源，但**独立成册**）：本文件既是「声明面」（生产包的
+# 稳定性分级 + 定级理由，供消费方与 AI 对齐），也是「可执行面」（由
+# matrix-tools 的门禁脚本逐条校验，违反即红）。
+#
+#   1. 清单里登记的每个包，其**包注释标记**必须与本清单的 level 一致——
+#      「文档里写了但代码里没改」的漂移在门禁处变红；
+#   2. 清单必须覆盖**全部生产包**（新增包不登记 = 门禁报「未登记」）；
+#   3. Deprecated 条目必须给 replacement（完整符号路径），且该符号必须真实存在。
+#
+# 为什么清单住本仓、门禁住 matrix-tools：判定逻辑放治理仓（matrix-tools），
+# 本仓只留声明面（清单 + 包注释标记 + docs/api-compat.md），消费方依赖图不受
+# 影响。这与 oekit/oekit 的 BOM 门禁同一套范式：
+# 「判据脚本住在治理仓，本仓只有产物」。
+#
+# 字段口径：
+#   - pkg：包路径（相对模块根；根包写作 "."）。本仓全部生产 .go 文件都在
+#     模块根目录 ⇒ 唯一生产包是根包 "."。
+#   - level：三档级别之一，必须与根包 package doc 的「// 生命周期: <级别>」
+#     一致（doc.go）。
+#   - since：**当前级别**承诺自哪一版起生效（口径书唯一公式：最后一次已公告
+#     breaking 之后的下一个已发布版本；从未 breaking 的包取首次落地的已发布
+#     版本。复算命令见 docs/api-compat.md）。
+#   - reason：定级理由，必填——定级是一份承诺，没有理由的承诺无从复核。
+#
+# 「实测消费方」的口径（可复算，与 registry / network 接入波同款）：
+#   候选集 = oekit 工作区（矩阵各仓的公共父目录）里除 workflow 自身外的全部
+#   git 仓，逐仓扫 HEAD 源码里 github.com/oekit/workflow 及其子包的 import
+#   （生产 import 与 _test.go 分列；oekit/matrix.go 的元数据字符串不算 import；
+#   matrix-tools/scripts/cross_org_consumers.json 登记的跨 org 候选仓亦零命中）
+#   ⇒ 实测生产/测试消费方 **0 仓**。
+#
+# since 依据（可复算）：根包自 v0.1.0 首发落地（自 ekit 拆分，2026-10-15）；
+# 此后有多次已公告 breaking，最后一次是 v0.4.0（#84 After 改逆注册序 +
+# #82 取消豁免判据改测调用方 ctx，均 0.x breaking，CHANGELOG 已公告迁移）；
+# 按「承诺自最后 breaking 的下一发布版起算」口径，其后首个已发布版本是
+# v0.10.1（v0.4.0 → v0.10.1，版本线接受为最新，matrix-tools#290 同款误贴
+# 已按「接受为最新」处理并在 CHANGELOG 自披露）⇒ since 记 v0.10.1。
+
+version: 1
+
+packages:
+  - pkg: .
+    level: Experimental
+    since: v0.10.1
+    reason: 组合式流程编排框架（Pipe/Parallel/Async/Switch 四类 Flow + Runnable + Hook AOP + Future），全部生产代码住模块根包。实测消费方 0 仓（工作区 22 仓 + 跨 org 候选全扫零 import，oekit/matrix.go 元数据字符串不算）。历史 breaking 密集（v0.3.7 RunAsync 取消兜底、v0.4.0 After 逆注册序 + #82 豁免判据收紧，均 CHANGELOG 公告）⇒ 判据面尚在收敛；消费方为零按口径书默认 Experimental，since 按唯一公式记最后 breaking v0.4.0 的下一发布版 v0.10.1。有生产下游接手时再按「消费方计数 + 判据成熟度」两把尺评估晋升（级别变更 ⇒ since 更新为新级别生效的发布版本）。
+
+# 本波无 Deprecated 包，也无已标 // Deprecated: 的导出符号——symbols 段留空。
+symbols:
