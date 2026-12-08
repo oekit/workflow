@@ -85,4 +85,6 @@
 //	// 等待完成或取消
 //	err := future.Wait(ctx)
 //	future.Cancel()
+//
+// 生命周期: Experimental
 package workflow
