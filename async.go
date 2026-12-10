@@ -161,12 +161,17 @@ func (a *AsyncFlow) runWithHooks(ctx context.Context, hm *HookManager) error {
 		// 与「阻塞直到全部完成或 context 取消」契约中「context 取消」一侧
 		// 直接相悖。改为有界宽限：窗口内完成仍浮出真实错误（#61 不回退），
 		// 超时即按契约返回取消错误。
+		// 2026-12-10 第五波：time.After 位于取消热路径的 select 分支——
+		// 每次取消泄漏一枚 500ms 计时器（到时才释放），换 NewTimer+Stop
+		// 零成本消除。
+		timer := time.NewTimer(runCancelDrainGrace)
 		select {
 		case <-future.done:
+			timer.Stop()
 			if cached := future.cachedResult(); cached != nil && !isCancellationErr(cached) {
 				return cached
 			}
-		case <-time.After(runCancelDrainGrace):
+		case <-timer.C:
 			return err
 		}
 	}

@@ -95,9 +95,13 @@ func (p *ParallelFlow) runWithHooks(ctx context.Context, hm *HookManager) error 
 	select {
 	case <-done:
 	case <-parentCtx.Done():
+		// 2026-12-10 第五波：内层宽限换 NewTimer+Stop——取消热路径的
+		// select 分支不再泄漏计时器（time.After 到时才释放）。
+		timer := time.NewTimer(runCancelDrainGrace)
 		select {
 		case <-done:
-		case <-time.After(runCancelDrainGrace):
+			timer.Stop()
+		case <-timer.C:
 			return ctx.Err()
 		}
 	}
