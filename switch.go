@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 
 	pkgerrors "github.com/oekit/pkg/errors"
 )
@@ -33,12 +34,18 @@ func NewSwitch(switchFunc SwitchFunc) *SwitchFlow {
 }
 
 // Case 添加一个分支。
-// 重复 key 后者覆盖前者（静默）。
+// 重复 key 后者覆盖前者（覆盖时 Warn 留痕——2026-12-10 第五波，对齐
+// setHookManagerByRunnable 的「遮蔽必须可见」先例：静默覆盖让分支表
+// 漂移成为盲区，godoc 的「静默」承诺由 Warn 升级为可观测）。
 // 与 Run 并发调用是安全的：本次 Run 不感知并发新增的分支（快照语义）。
 // 若分支本身是子流程,当前 HookManager 会同步传播给它(2026-09-06 复审修复)。
 func (s *SwitchFlow) Case(key string, runnable Runnable) *SwitchFlow {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, dup := s.runnables[key]; dup {
+		flowLog.Warn("switch case key overridden by later Case call",
+			"key", key, "new_type", fmt.Sprintf("%T", runnable))
+	}
 	s.runnables[key] = runnable
 	setHookManagerByRunnable(runnable, s.hookManager)
 	return s
