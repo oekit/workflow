@@ -2,6 +2,10 @@
 
 由 ekit v0.34.0（git.enjoye.top/enjoydream/ekit，冻结维护）拆分而来。所有 notable 变更记录如下。
 
+## [v0.11.7] — 2026-12-10
+
+- feat(api-lifecycle): 接入 API 生命周期清单与门禁（--check-compat-doc）（#213）; ci(security): 启用 CodeQL 定时扫描（oekit/oekit#388）; build: 矩阵依赖地板对齐（#211/#212）
+
 ## [v0.11.6] — 2026-11-30
 
 - - refactor: isCancellationErr 委托 contextx.IsCancellation（pkg#628 消费方迁移，2026-11-30 深挖审计）——与 k8s/leaderelection 逐字双生的判定收敛单源，跨仓注释对账退役。连带地板波：concurrency v0.42.0 / logx v0.14.0 / pkg v0.65.0。
