@@ -24,22 +24,46 @@ type SwitchFlow struct {
 }
 
 // NewSwitch 创建一个条件分支流程。
-func NewSwitch(switchFunc SwitchFunc) *SwitchFlow {
+//
+// switchFunc 为 nil 构造期报错（#243）：装配错误延迟到 Run 才报（旧形态）
+// 会把「忘了装选择器」的配置错误埋到运行期，且报错点远离装配点。本仓非
+// 测试代码零 panic 先例，构造期拒 nil 走 error 形态（对齐同矩阵
+// fairness.NewPicker；supervisor.NewGroup 同形问题走 panic，两仓错误面
+// 形态各自同仓内一致）。
+//
+// ⚠️ BREAKING（#243，0.x 允许）：签名由 `*SwitchFlow` 改为 `(*SwitchFlow,
+// error)`。
+func NewSwitch(switchFunc SwitchFunc) (*SwitchFlow, error) {
+	if switchFunc == nil {
+		return nil, pkgerrors.New("workflow: NewSwitch: nil switch function")
+	}
 	s := &SwitchFlow{
 		runnables:  make(map[string]Runnable),
 		switchFunc: switchFunc,
 	}
 	s.hookManager = NewHookManager()
-	return s
+	return s, nil
 }
 
 // Case 添加一个分支。
+//
+// runnable 为 nil 构造期报错、不入分支表（#243）：nil 分支被选中时旧形态
+// 靠 safeRun 的 recover 把 nil 接口 panic 转成晦涩错误——装配错误应在装配
+// 期拒绝，且不污染分支表（分支表里躺着必炸的分支是运行期地雷）。返回值
+// 在出错时仍是原流程（未修改），调用方检错后可继续装配其余分支。
+//
 // 重复 key 后者覆盖前者（覆盖时 Warn 留痕——2026-12-10 第五波，对齐
 // setHookManagerByRunnable 的「遮蔽必须可见」先例：静默覆盖让分支表
 // 漂移成为盲区，godoc 的「静默」承诺由 Warn 升级为可观测）。
 // 与 Run 并发调用是安全的：本次 Run 不感知并发新增的分支（快照语义）。
 // 若分支本身是子流程,当前 HookManager 会同步传播给它(2026-09-06 复审修复)。
-func (s *SwitchFlow) Case(key string, runnable Runnable) *SwitchFlow {
+//
+// ⚠️ BREAKING（#243，0.x 允许）：签名由 `*SwitchFlow` 改为
+// `(*SwitchFlow, error)`——链式装配变为逐环检错。
+func (s *SwitchFlow) Case(key string, runnable Runnable) (*SwitchFlow, error) {
+	if runnable == nil {
+		return s, pkgerrors.Newf("workflow: Case %q: nil runnable", key)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, dup := s.runnables[key]; dup {
@@ -48,7 +72,7 @@ func (s *SwitchFlow) Case(key string, runnable Runnable) *SwitchFlow {
 	}
 	s.runnables[key] = runnable
 	setHookManagerByRunnable(runnable, s.hookManager)
-	return s
+	return s, nil
 }
 
 // SetHookManager 设置 HookManager（用于嵌套传播）。

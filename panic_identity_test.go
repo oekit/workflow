@@ -140,8 +140,8 @@ func TestHookAfterPanic_ErrorIdentitySurvives(t *testing.T) {
 // 函数 panic 携带 error，SwitchFlow.Run 的错误面身份透传。
 func TestSwitchFuncPanic_ErrorIdentitySurvives(t *testing.T) {
 	sentinel := errors.New("routing table corrupt")
-	sw := NewSwitch(func(context.Context) string { panic(sentinel) })
-	sw.Case("a", &okTask{})
+	sw := mustSwitch(t, func(context.Context) string { panic(sentinel) })
+	mustCase(t, sw, "a", &okTask{})
 
 	err := sw.Run(context.Background())
 	if err == nil {

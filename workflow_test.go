@@ -177,11 +177,11 @@ func TestAsyncFlow_Cancel(t *testing.T) {
 
 func TestSwitchFlow_Success(t *testing.T) {
 	counter := &atomic.Int32{}
-	sw := NewSwitch(func(ctx context.Context) string {
+	sw := mustSwitch(t, func(ctx context.Context) string {
 		return "branch1"
 	})
-	sw.Case("branch1", &mockRunnable{name: "branch1", counter: counter})
-	sw.Case("branch2", &mockRunnable{name: "branch2"})
+	mustCase(t, sw, "branch1", &mockRunnable{name: "branch1", counter: counter})
+	mustCase(t, sw, "branch2", &mockRunnable{name: "branch2"})
 
 	err := sw.Run(context.Background())
 	if err != nil {
@@ -193,10 +193,10 @@ func TestSwitchFlow_Success(t *testing.T) {
 }
 
 func TestSwitchFlow_NoBranch(t *testing.T) {
-	sw := NewSwitch(func(ctx context.Context) string {
+	sw := mustSwitch(t, func(ctx context.Context) string {
 		return "nonexistent"
 	})
-	sw.Case("branch1", &mockRunnable{name: "branch1"})
+	mustCase(t, sw, "branch1", &mockRunnable{name: "branch1"})
 
 	err := sw.Run(context.Background())
 	if err == nil {
@@ -328,10 +328,10 @@ func TestSwitchFlow_ContextCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	sw := NewSwitch(func(ctx context.Context) string {
+	sw := mustSwitch(t, func(ctx context.Context) string {
 		return "branch1"
 	})
-	sw.Case("branch1", &mockRunnable{name: "branch1"})
+	mustCase(t, sw, "branch1", &mockRunnable{name: "branch1"})
 
 	err := sw.Run(ctx)
 	if err == nil {
@@ -339,13 +339,18 @@ func TestSwitchFlow_ContextCancel(t *testing.T) {
 	}
 }
 
+// TestSwitchFlow_NilSwitchFunc 钉住 #243：NewSwitch(nil) 构造期报错、
+// 不再等到 Run；Run 期的 "switch function not set" 兜底对零值 SwitchFlow
+// 仍成立（零值构造不经构造器，防御面保留）。
 func TestSwitchFlow_NilSwitchFunc(t *testing.T) {
-	sw := NewSwitch(nil)
-	sw.Case("branch1", &mockRunnable{name: "branch1"})
+	if sw, err := NewSwitch(nil); err == nil {
+		sw.Run(context.Background())
+		t.Error("NewSwitch(nil) must fail at construction (#243)")
+	}
 
-	err := sw.Run(context.Background())
-	if err == nil {
-		t.Error("expected error")
+	var zero SwitchFlow
+	if err := zero.Run(context.Background()); err == nil {
+		t.Error("zero-value SwitchFlow.Run must still report missing switch func")
 	}
 }
 
@@ -416,7 +421,7 @@ func TestFuture_Wait_NilCtx(t *testing.T) {
 func TestRunFamily_NilCtx(t *testing.T) {
 	newPipe := func() *PipeFlow { return NewPipe().Add(&okTask{}) }
 	newSwitch := func() *SwitchFlow {
-		return NewSwitch(func(context.Context) string { return "go" }).Case("go", &okTask{})
+		return mustCase(t, mustSwitch(t, func(context.Context) string { return "go" }), "go", &okTask{})
 	}
 	newParallel := func() *ParallelFlow { return NewParallel(2).Add(&okTask{}) }
 	newAsync := func() *AsyncFlow { return NewAsync(2).Add(&okTask{}) }
@@ -758,11 +763,11 @@ func TestSetHookManagerByRunnable(t *testing.T) {
 // TestSwitchFunc_PanicRecovered 钉住 2026-09-06 修复:SwitchFunc 自身 panic
 // 转为 error 返回(与 PipeFlow "panic 被捕获"契约对齐),不再炸穿调用方。
 func TestSwitchFunc_PanicRecovered(t *testing.T) {
-	sw := NewSwitch(func(ctx context.Context) string {
+	sw := mustSwitch(t, func(ctx context.Context) string {
 		panic("routing exploded")
 	})
 	ran := false
-	sw.Case("a", funcRunnable(func(ctx context.Context) error {
+	mustCase(t, sw, "a", funcRunnable(func(ctx context.Context) error {
 		ran = true
 		return nil
 	}))
@@ -822,4 +827,28 @@ func (h *countingHook) Before(ctx context.Context, r Runnable) error {
 
 func (h *countingHook) After(ctx context.Context, r Runnable, err error) {
 	h.onAfter()
+}
+
+// ---- #243：构造期拒 nil 的测试装配 helper ----
+
+// mustSwitch 是测试装配 helper：NewSwitch 改 (T, error) 后，合法装配的
+// error 实际不可达——失败即 Fatal。
+func mustSwitch(t *testing.T, switchFunc SwitchFunc) *SwitchFlow {
+	t.Helper()
+	sw, err := NewSwitch(switchFunc)
+	if err != nil {
+		t.Fatalf("NewSwitch: %v", err)
+	}
+	return sw
+}
+
+// mustCase 是 Case 的测试装配 helper（#243）：nil runnable 之外的 error
+// 实际不可达——失败即 Fatal；返回更新后的流程以保持链式写法。
+func mustCase(t *testing.T, s *SwitchFlow, key string, runnable Runnable) *SwitchFlow {
+	t.Helper()
+	ns, err := s.Case(key, runnable)
+	if err != nil {
+		t.Fatalf("Case(%q): %v", key, err)
+	}
+	return ns
 }

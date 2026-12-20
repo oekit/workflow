@@ -2,10 +2,12 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // startedGateTask 首次执行时关闭 started 通知「Run 已持有快照并开始执行」，
@@ -232,9 +234,8 @@ func TestNestedFlow_SetHookManagerDuringRun_NoPenetration(t *testing.T) {
 			return c, 2
 		}},
 		{"switch", func() (Runnable, int32) {
-			c := NewSwitch(func(ctx context.Context) string { return "go" })
-			c.Case("go", &mockRunnable{name: "branch"})
-			return c, 1
+			c := mustSwitch(t, func(ctx context.Context) string { return "go" })
+			return mustCase(t, c, "go", &mockRunnable{name: "branch"}), 1
 		}},
 	}
 	for _, tc := range subtests {
@@ -285,8 +286,8 @@ func TestSwitchFlow_ConcurrentCaseDuringRun(t *testing.T) {
 	key := "main"
 	gateTask := newStartedGateTask()
 	extraRan := &atomic.Int32{}
-	sw := NewSwitch(func(ctx context.Context) string { return key })
-	sw.Case("main", gateTask)
+	sw := mustSwitch(t, func(ctx context.Context) string { return key })
+	sw, _ = sw.Case("main", gateTask)
 
 	runDone := make(chan error, 1)
 	go func() { runDone <- sw.Run(context.Background()) }()
@@ -321,5 +322,154 @@ func TestSwitchFlow_ConcurrentCaseDuringRun(t *testing.T) {
 	}
 	if got := extraRan.Load(); got != 1 {
 		t.Errorf("second Run should pick up the branch added during first run, got %d", got)
+	}
+}
+
+// ---- #243：无界档首跑 WARN / 取消收尾宽限 option / Case 拒 nil ----
+
+// blindTask 启动后忽略 ctx、阻塞到放行：不合作任务（不响应取消的阻塞），
+// 用于验证取消收尾宽限窗口的行为。
+type blindTask struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func newBlindTask() *blindTask {
+	return &blindTask{started: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (b *blindTask) Run(ctx context.Context) error {
+	close(b.started)
+	<-b.release // 无视 ctx：唯一出口是放行
+	return nil
+}
+
+// TestUnboundedConcurrency_FirstRunWarnsOnce 钉住 #243 P2：maxProcs<=0 的
+// 无界档在每个流程实例的首次执行时 WARN 一次（原子去重）；显式上限不告警。
+// 无界执行语义本身不变（缺省行为不回退）。
+func TestUnboundedConcurrency_FirstRunWarnsOnce(t *testing.T) {
+	a := NewAsync(UnboundedConcurrency) // 显式无界常量：0（<=0 等效）
+	a.Add(&okTask{})
+	if err := a.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !a.unbounded.warned.Load() {
+		t.Fatal("unbounded concurrency must WARN on first run (#243)")
+	}
+
+	// RunAsync / RunAsyncWithResults 两入口同面
+	a2 := NewAsync(0)
+	a2.Add(&okTask{})
+	if err := a2.RunAsync(context.Background()).Wait(context.Background()); err != nil {
+		t.Fatalf("RunAsync: %v", err)
+	}
+	if !a2.unbounded.warned.Load() {
+		t.Fatal("RunAsync must WARN for unbounded concurrency")
+	}
+	a3 := NewAsync(-1) // 负值与 0 等效
+	a3.Add(&okTask{})
+	for range a3.RunAsyncWithResults(context.Background()) {
+	}
+	if !a3.unbounded.warned.Load() {
+		t.Fatal("RunAsyncWithResults must WARN for unbounded concurrency")
+	}
+
+	p := NewParallel(0)
+	p.Add(&okTask{})
+	if err := p.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !p.unbounded.warned.Load() {
+		t.Fatal("ParallelFlow unbounded concurrency must WARN on first run")
+	}
+
+	// 显式上限：不告警
+	bounded := NewAsync(2)
+	bounded.Add(&okTask{})
+	if err := bounded.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if bounded.unbounded.warned.Load() {
+		t.Fatal("explicit limit must not WARN")
+	}
+}
+
+// TestWithCancelDrainGrace_BoundsCancelWait 钉住 #243 P3：取消收尾宽限提为
+// 流程级 option——极短窗口下「父 ctx 取消 + 不合作任务」的 Run 有界返回
+// （旧形态写死 500ms，旋钮缺省行为不变）。
+func TestWithCancelDrainGrace_BoundsCancelWait(t *testing.T) {
+	blind := newBlindTask()
+	p := NewParallel(2).WithCancelDrainGrace(20 * time.Millisecond)
+	p.Add(blind)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan error, 1)
+	go func() { runDone <- p.Run(ctx) }()
+	<-blind.started
+	cancel()
+
+	start := time.Now()
+	select {
+	case err := <-runDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run err = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return within the configured drain grace window")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("cancel wait took %v, want bounded by the 20ms grace", elapsed)
+	}
+	close(blind.release)
+}
+
+// TestWithCancelDrainGrace_ZeroFallsBackToDefault 钉住零值语义：d<=0 = 未
+// 提供，回退 DefaultCancelDrainGrace（构造期非法值总则②）。
+func TestWithCancelDrainGrace_ZeroFallsBackToDefault(t *testing.T) {
+	if DefaultCancelDrainGrace <= 0 {
+		t.Fatalf("DefaultCancelDrainGrace = %v, want > 0", DefaultCancelDrainGrace)
+	}
+	a := NewAsync(2)
+	if got := a.drainGrace(); got != DefaultCancelDrainGrace {
+		t.Fatalf("default drainGrace = %v, want %v", got, DefaultCancelDrainGrace)
+	}
+	a.WithCancelDrainGrace(2 * time.Second)
+	if got := a.drainGrace(); got != 2*time.Second {
+		t.Fatalf("WithCancelDrainGrace(2s) not applied: %v", got)
+	}
+	a.WithCancelDrainGrace(0)
+	if got := a.drainGrace(); got != DefaultCancelDrainGrace {
+		t.Fatalf("WithCancelDrainGrace(0) must fall back to default, got %v", got)
+	}
+
+	p := NewParallel(2).WithCancelDrainGrace(50 * time.Millisecond)
+	if got := p.drainGrace(); got != 50*time.Millisecond {
+		t.Fatalf("ParallelFlow drainGrace = %v, want 50ms", got)
+	}
+}
+
+// TestSwitchFlow_CaseNilRejected 钉住 #243 P3：Case(key, nil) 构造期报错、
+// 不入分支表——nil 分支不再是运行期地雷（选中即 nil 接口 panic）。
+func TestSwitchFlow_CaseNilRejected(t *testing.T) {
+	sw := mustSwitch(t, func(context.Context) string { return "go" })
+
+	got, err := sw.Case("go", nil)
+	if err == nil {
+		t.Fatal("Case(key, nil) must fail at construction (#243)")
+	}
+	if got != sw {
+		t.Fatal("Case error must return the unmodified flow for continued assembly")
+	}
+	// 分支表未被污染：选中该 key 报 "no such branch" 而非 nil panic
+	if runErr := sw.Run(context.Background()); runErr == nil {
+		t.Fatal("expected no-such-branch error after rejected nil case")
+	}
+	// 检错后继续装配其余分支照常可用
+	sw, err = sw.Case("go", &okTask{})
+	if err != nil {
+		t.Fatalf("Case after rejected nil: %v", err)
+	}
+	if err := sw.Run(context.Background()); err != nil {
+		t.Fatalf("Run after valid Case: %v", err)
 	}
 }

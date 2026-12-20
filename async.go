@@ -11,12 +11,35 @@ import (
 	"github.com/oekit/concurrency/async"
 )
 
-// runCancelDrainGrace 是 Run 在 context 取消后等待任务收尾的宽限窗口
-// （#80 引入，AsyncFlow 用；#106 起与 ParallelFlow.Run 共用同一常量与
+// DefaultCancelDrainGrace 是「调用方 context 取消后等待任务收尾」的缺省宽限
+// 窗口（#80 引入，AsyncFlow 用；#106 起与 ParallelFlow.Run 共用同一常量与
 // 语义——同仓两条流程对同一条「context 取消」契约给出同一收尾上界）。
 // 窗口内收尾的任务仍能把真实错误浮出（#61 的错误面契约）；超时即返回取消
 // 错误——不合作任务（不响应 ctx 的阻塞）不再让 Run 无界挂死。
-const runCancelDrainGrace = 500 * time.Millisecond
+// 窗口可按流程经 WithCancelDrainGrace 调整（#243）；非正数回退本缺省。
+const DefaultCancelDrainGrace = 500 * time.Millisecond
+
+// UnboundedConcurrency 是 NewAsync/NewParallel 的 maxProcs 无界档（0 与任意
+// 负值等效）：不限制任务并发数（goSafeExecute 不建信号量）。对齐同矩阵
+// concurrency/retry.UnboundedAttempts 的「显式无界常量」形态——意图写出来，
+// 不靠裸 0。无界档每次执行首跑 WARN 一次（#243）：无界 = 一个慢任务家族就
+// 能吃满进程内存，生产建议显式上限（见 NewAsync/NewParallel godoc）。
+const UnboundedConcurrency = 0
+
+// unboundedWarnOnce 是无界档「首跑 WARN 一次」的去重器（#243）：每流程
+// 实例一次，原子去重；零值可用。
+type unboundedWarnOnce struct {
+	warned atomic.Bool
+}
+
+// warnOnce 在 maxProcs 落在无界档时发出首个 WARN（后续执行静默——同实例
+// 反复告警只会刷屏，趋势看日志管道侧首条即可）。
+func (u *unboundedWarnOnce) warnOnce(flow string) {
+	if u.warned.CompareAndSwap(false, true) {
+		flowLog.Warn("workflow: unbounded concurrency (maxProcs<=0); set an explicit limit for production",
+			"flow", flow)
+	}
+}
 
 // errAggregator 收敛 AsyncFlow 三个执行入口（Run/RunAsync/RunAsyncWithResults，
 // #96）与 ParallelFlow.runWithHooks（#149）此前各自手写的「#82 豁免判据 +
@@ -81,14 +104,36 @@ func (ag *errAggregator) outcome(ctx context.Context) error {
 type AsyncFlow struct {
 	flowBase
 	maxProcess int
+	// unbounded 是无界档「首跑 WARN 一次」的去重器（#243，零值可用）。
+	unbounded unboundedWarnOnce
 }
 
 // NewAsync 创建一个异步流程。
-// maxProcs 为最大并发数，<=0 表示不限制。
+//
+// maxProcs 为最大并发数；<=0（推荐显式常量 UnboundedConcurrency）= 不限制
+// 任务并发——一个慢任务家族即可吃满进程内存，**生产建议显式上限**；无界档
+// 每次执行首跑 WARN 一次（#243）。
 func NewAsync(maxProcs int) *AsyncFlow {
 	a := &AsyncFlow{maxProcess: max(maxProcs, 0)}
 	a.hookManager = NewHookManager()
 	return a
+}
+
+// WithCancelDrainGrace 设置「调用方 context 取消后等待任务收尾」的宽限窗口
+// （#243，缺省 DefaultCancelDrainGrace = 500ms；#80/#106 引入的收尾契约不变，
+// 窗口从写死常量提为流程级 option）。d <= 0 视为未提供，回退缺省（构造期
+// 非法值总则②）。与 Run 并发调用是安全的：本次 Run 继续使用加锁读取到的
+// 旧窗口（#46 契约）。
+func (a *AsyncFlow) WithCancelDrainGrace(d time.Duration) *AsyncFlow {
+	a.setCancelDrainGrace(d)
+	return a
+}
+
+// warnUnbounded 在 maxProcess 落在无界档（<=0）时发出首跑 WARN（#243）。
+func (a *AsyncFlow) warnUnbounded(flow string) {
+	if a.maxProcess <= 0 {
+		a.unbounded.warnOnce(flow)
+	}
 }
 
 // Add 添加一个或多个异步任务。
@@ -114,6 +159,8 @@ func (a *AsyncFlow) Run(ctx context.Context) error {
 // runWithHooks 以显式 HookManager 执行本次流程（#83，见 PipeFlow 同名
 // 方法注释）：嵌套执行用父流程快照的 manager，不受 SetHookManager 穿透。
 func (a *AsyncFlow) runWithHooks(ctx context.Context, hm *HookManager) error {
+	// 无界档首跑 WARN 一次（#243）：缺省行为（无界）不变，只加信号。
+	a.warnUnbounded("async")
 	ctx = orBackground(ctx)
 	tasks, ownHM := a.snapshot()
 	if hm == nil {
@@ -164,7 +211,7 @@ func (a *AsyncFlow) runWithHooks(ctx context.Context, hm *HookManager) error {
 		// 2026-12-10 第五波：time.After 位于取消热路径的 select 分支——
 		// 每次取消泄漏一枚 500ms 计时器（到时才释放），换 NewTimer+Stop
 		// 零成本消除。
-		timer := time.NewTimer(runCancelDrainGrace)
+		timer := time.NewTimer(a.drainGrace())
 		select {
 		case <-future.done:
 			timer.Stop()
@@ -181,6 +228,8 @@ func (a *AsyncFlow) runWithHooks(ctx context.Context, hm *HookManager) error {
 // RunAsync 异步执行所有任务，返回 Future。
 // 调用方可以通过 Future.Wait() 等待完成，或 Future.Cancel() 取消任务。
 func (a *AsyncFlow) RunAsync(ctx context.Context) *Future {
+	// 无界档首跑 WARN 一次（#243）：与 Run 同一信号面。
+	a.warnUnbounded("async")
 	ctx = orBackground(ctx)
 	tasks, hm := a.snapshot()
 	if len(tasks) == 0 {
@@ -253,6 +302,8 @@ func skippedErr(idx int, ctx context.Context) error {
 // 因此「通道内全部 Error 为 nil」不代表流程未被取消，调用方需结合自身
 // context 判断整体执行状态。
 func (a *AsyncFlow) RunAsyncWithResults(ctx context.Context) <-chan AsyncResult {
+	// 无界档首跑 WARN 一次（#243）：与 Run 同一信号面。
+	a.warnUnbounded("async")
 	ctx = orBackground(ctx)
 	tasks, hm := a.snapshot()
 	if len(tasks) == 0 {

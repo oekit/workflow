@@ -3,6 +3,7 @@ package workflow
 import (
 	"slices"
 	"sync"
+	"time"
 )
 
 // flowHooks 是全部 Flow 类型共享的锁 + HookManager 座（#94）。
@@ -33,6 +34,29 @@ func (h *flowHooks) Hooks() *HookManager {
 type flowBase struct {
 	flowHooks
 	runnables []Runnable
+	// cancelDrainGrace 是「调用方 context 取消后等待任务收尾」的宽限窗口
+	// （#243，WithCancelDrainGrace 写入）；0 = 未提供，读取面回退
+	// DefaultCancelDrainGrace。受 mu 保护：setter 与 Run 并发调用不构成
+	// 数据竞争（对齐 #46 契约）。
+	cancelDrainGrace time.Duration
+}
+
+// setCancelDrainGrace 写入宽限窗口（WithCancelDrainGrace 的基座实现）。
+func (b *flowBase) setCancelDrainGrace(d time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.cancelDrainGrace = d
+}
+
+// drainGrace 读取本次执行生效的宽限窗口：未提供（<=0）回退缺省
+// DefaultCancelDrainGrace（构造期非法值总则②：零值 = 显式回退默认）。
+func (b *flowBase) drainGrace() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cancelDrainGrace <= 0 {
+		return DefaultCancelDrainGrace
+	}
+	return b.cancelDrainGrace
 }
 
 // add 注册任务并把当前 HookManager 传播给新成员，被各具体 Flow 的 Add
