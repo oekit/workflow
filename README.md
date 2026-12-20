@@ -8,7 +8,7 @@
 ## 安装
 
 ```bash
-go get github.com/oekit/workflow@v0.11.7
+go get github.com/oekit/workflow@v0.12.0
 ```
 
 ## 这个仓库做什么
