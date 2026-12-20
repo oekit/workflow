@@ -5,5 +5,5 @@ go 1.26.0
 require (
 	github.com/oekit/concurrency v0.51.0
 	github.com/oekit/logx v0.15.1
-	github.com/oekit/pkg v0.84.0
+	github.com/oekit/pkg v0.85.0
 )
