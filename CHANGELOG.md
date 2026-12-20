@@ -2,6 +2,10 @@
 
 由 ekit v0.34.0（git.enjoye.top/enjoydream/ekit，冻结维护）拆分而来。所有 notable 变更记录如下。
 
+## [v0.12.0] — 2026-12-20
+
+- BREAKING: Switch 构造期拒 nil（原 panic 形态改为 error 返回，构造失败不再中断进程）（#243）；feat(async): 无界并发档首跑 WARN + 显式 UnboundedConcurrency=0 常量，误用无界档不再静默；feat: 取消收尾宽限提为流程级 option WithCancelDrainGrace（#243）
+
 ## [v0.11.7] — 2026-12-10
 
 - feat(api-lifecycle): 接入 API 生命周期清单与门禁（--check-compat-doc）（#213）; ci(security): 启用 CodeQL 定时扫描（oekit/oekit#388）; build: 矩阵依赖地板对齐（#211/#212）
