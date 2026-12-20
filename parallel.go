@@ -17,13 +17,28 @@ import (
 type ParallelFlow struct {
 	flowBase
 	maxProcess int
+	// unbounded 是无界档「首跑 WARN 一次」的去重器（#243，零值可用）。
+	unbounded unboundedWarnOnce
 }
 
 // NewParallel 创建一个并行流程。
-// maxProcs 为最大并发数，<=0 表示不限制。
+//
+// maxProcs 为最大并发数；<=0（推荐显式常量 UnboundedConcurrency）= 不限制
+// 任务并发——一个慢任务家族即可吃满进程内存，**生产建议显式上限**；无界档
+// 每次执行首跑 WARN 一次（#243）。
 func NewParallel(maxProcs int) *ParallelFlow {
 	p := &ParallelFlow{maxProcess: max(maxProcs, 0)}
 	p.hookManager = NewHookManager()
+	return p
+}
+
+// WithCancelDrainGrace 设置「调用方 context 取消后等待任务收尾」的宽限窗口
+// （#243，缺省 DefaultCancelDrainGrace = 500ms；#106 引入的收尾契约不变，
+// 窗口从写死常量提为流程级 option）。d <= 0 视为未提供，回退缺省（构造期
+// 非法值总则②）。与 Run 并发调用是安全的：本次 Run 继续使用加锁读取到的
+// 旧窗口（#46 契约）。
+func (p *ParallelFlow) WithCancelDrainGrace(d time.Duration) *ParallelFlow {
+	p.setCancelDrainGrace(d)
 	return p
 }
 
@@ -58,6 +73,10 @@ func (p *ParallelFlow) Run(ctx context.Context) error {
 // runWithHooks 以显式 HookManager 执行本次流程（#83，见 PipeFlow 同名
 // 方法注释）：嵌套执行用父流程快照的 manager，不受 SetHookManager 穿透。
 func (p *ParallelFlow) runWithHooks(ctx context.Context, hm *HookManager) error {
+	// 无界档首跑 WARN 一次（#243）：缺省行为（无界）不变，只加信号。
+	if p.maxProcess <= 0 {
+		p.unbounded.warnOnce("parallel")
+	}
 	ctx = orBackground(ctx)
 	tasks, ownHM := p.snapshot()
 	if hm == nil {
@@ -97,7 +116,7 @@ func (p *ParallelFlow) runWithHooks(ctx context.Context, hm *HookManager) error 
 	case <-parentCtx.Done():
 		// 2026-12-10 第五波：内层宽限换 NewTimer+Stop——取消热路径的
 		// select 分支不再泄漏计时器（time.After 到时才释放）。
-		timer := time.NewTimer(runCancelDrainGrace)
+		timer := time.NewTimer(p.drainGrace())
 		select {
 		case <-done:
 			timer.Stop()
