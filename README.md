@@ -35,6 +35,11 @@ p.Add(step1, step2, workflow.NewParallel(4))
 err := p.Run(ctx)
 ```
 
+并发上限：`NewParallel`/`NewAsync` 的 `maxProcs` 正数为并发上限，无界档必须
+显式传 `workflow.UnboundedConcurrency`（-1，首跑 WARN 一次）；`0` 或其他负值
+在构造期 panic（零值 `0` 不再隐式表示无界）。`Add(nil)` 同样在构造期 panic，
+`SwitchFlow.Run` 以启动瞬间的分支快照执行（选择期间新增/覆盖分支不影响本次 Run）。
+
 ## Hook AOP
 
 `HookManager` 注册 Before/After/成功/失败钩子，自动递归传播到所有子流程——

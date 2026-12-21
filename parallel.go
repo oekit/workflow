@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	pkgerrors "github.com/oekit/pkg/errors"
@@ -23,11 +24,16 @@ type ParallelFlow struct {
 
 // NewParallel 创建一个并行流程。
 //
-// maxProcs 为最大并发数；<=0（推荐显式常量 UnboundedConcurrency）= 不限制
-// 任务并发——一个慢任务家族即可吃满进程内存，**生产建议显式上限**；无界档
-// 每次执行首跑 WARN 一次（#243）。
+// maxProcs 为最大并发数：正数为并发上限；显式常量 UnboundedConcurrency
+// （-1）为无界档——不限制任务并发，一个慢任务家族即可吃满进程内存，
+// **生产建议显式上限**；无界档每次执行首跑 WARN 一次（#243）。maxProcs
+// 为 0 或其他负值属构造期非法值，直接 panic（零值 0 不再隐式表示无界）。
 func NewParallel(maxProcs int) *ParallelFlow {
-	p := &ParallelFlow{maxProcess: max(maxProcs, 0)}
+	if maxProcs == 0 || (maxProcs < 0 && maxProcs != UnboundedConcurrency) {
+		panic(fmt.Sprintf("workflow: NewParallel: maxProcs must be > 0 or UnboundedConcurrency (%d), got %d",
+			UnboundedConcurrency, maxProcs))
+	}
+	p := &ParallelFlow{maxProcess: maxProcs}
 	p.hookManager = NewHookManager()
 	return p
 }
@@ -73,8 +79,8 @@ func (p *ParallelFlow) Run(ctx context.Context) error {
 // runWithHooks 以显式 HookManager 执行本次流程（#83，见 PipeFlow 同名
 // 方法注释）：嵌套执行用父流程快照的 manager，不受 SetHookManager 穿透。
 func (p *ParallelFlow) runWithHooks(ctx context.Context, hm *HookManager) error {
-	// 无界档首跑 WARN 一次（#243）：缺省行为（无界）不变，只加信号。
-	if p.maxProcess <= 0 {
+	// 显式无界哨兵首跑 WARN 一次（#243）：只加信号，不改变执行语义。
+	if p.maxProcess == UnboundedConcurrency {
 		p.unbounded.warnOnce("parallel")
 	}
 	ctx = orBackground(ctx)

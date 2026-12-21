@@ -19,12 +19,13 @@ import (
 // 窗口可按流程经 WithCancelDrainGrace 调整（#243）；非正数回退本缺省。
 const DefaultCancelDrainGrace = 500 * time.Millisecond
 
-// UnboundedConcurrency 是 NewAsync/NewParallel 的 maxProcs 无界档（0 与任意
-// 负值等效）：不限制任务并发数（goSafeExecute 不建信号量）。对齐同矩阵
-// concurrency/retry.UnboundedAttempts 的「显式无界常量」形态——意图写出来，
-// 不靠裸 0。无界档每次执行首跑 WARN 一次（#243）：无界 = 一个慢任务家族就
-// 能吃满进程内存，生产建议显式上限（见 NewAsync/NewParallel godoc）。
-const UnboundedConcurrency = 0
+// UnboundedConcurrency 是 NewAsync/NewParallel 的 maxProcs 显式无界档
+// （非零哨兵 -1）：不限制任务并发数（goSafeExecute 不建信号量）。对齐同
+// 矩阵 concurrency/retry.UnboundedAttempts 的「显式无界常量」形态——意图
+// 写出来，不靠裸 0；零值 0 不再隐式表示无界（构造期即 panic）。无界档每次
+// 执行首跑 WARN 一次（#243）：无界 = 一个慢任务家族就能吃满进程内存，
+// 生产建议显式上限（见 NewAsync/NewParallel godoc）。
+const UnboundedConcurrency = -1
 
 // unboundedWarnOnce 是无界档「首跑 WARN 一次」的去重器（#243）：每流程
 // 实例一次，原子去重；零值可用。
@@ -32,11 +33,11 @@ type unboundedWarnOnce struct {
 	warned atomic.Bool
 }
 
-// warnOnce 在 maxProcs 落在无界档时发出首个 WARN（后续执行静默——同实例
-// 反复告警只会刷屏，趋势看日志管道侧首条即可）。
+// warnOnce 在 maxProcs 为显式无界哨兵时发出首个 WARN（后续执行静默——同
+// 实例反复告警只会刷屏，趋势看日志管道侧首条即可）。
 func (u *unboundedWarnOnce) warnOnce(flow string) {
 	if u.warned.CompareAndSwap(false, true) {
-		flowLog.Warn("workflow: unbounded concurrency (maxProcs<=0); set an explicit limit for production",
+		flowLog.Warn("workflow: unbounded concurrency (maxProcs=UnboundedConcurrency); set an explicit limit for production",
 			"flow", flow)
 	}
 }
@@ -110,11 +111,16 @@ type AsyncFlow struct {
 
 // NewAsync 创建一个异步流程。
 //
-// maxProcs 为最大并发数；<=0（推荐显式常量 UnboundedConcurrency）= 不限制
-// 任务并发——一个慢任务家族即可吃满进程内存，**生产建议显式上限**；无界档
-// 每次执行首跑 WARN 一次（#243）。
+// maxProcs 为最大并发数：正数为并发上限；显式常量 UnboundedConcurrency
+// （-1）为无界档——不限制任务并发，一个慢任务家族即可吃满进程内存，
+// **生产建议显式上限**；无界档每次执行首跑 WARN 一次（#243）。maxProcs
+// 为 0 或其他负值属构造期非法值，直接 panic（零值 0 不再隐式表示无界）。
 func NewAsync(maxProcs int) *AsyncFlow {
-	a := &AsyncFlow{maxProcess: max(maxProcs, 0)}
+	if maxProcs == 0 || (maxProcs < 0 && maxProcs != UnboundedConcurrency) {
+		panic(fmt.Sprintf("workflow: NewAsync: maxProcs must be > 0 or UnboundedConcurrency (%d), got %d",
+			UnboundedConcurrency, maxProcs))
+	}
+	a := &AsyncFlow{maxProcess: maxProcs}
 	a.hookManager = NewHookManager()
 	return a
 }
@@ -129,9 +135,9 @@ func (a *AsyncFlow) WithCancelDrainGrace(d time.Duration) *AsyncFlow {
 	return a
 }
 
-// warnUnbounded 在 maxProcess 落在无界档（<=0）时发出首跑 WARN（#243）。
+// warnUnbounded 在 maxProcess 为显式无界哨兵时发出首跑 WARN（#243）。
 func (a *AsyncFlow) warnUnbounded(flow string) {
-	if a.maxProcess <= 0 {
+	if a.maxProcess == UnboundedConcurrency {
 		a.unbounded.warnOnce(flow)
 	}
 }

@@ -28,14 +28,16 @@ level 与标记不一致 / 标记缺失或重复 ⇒ 红），并开启 `--check
 
 | 包 | 级别 | since | 说明 |
 |---|---|---|---|
-| `.`（根包） | Experimental | v0.10.1 | 组合式流程编排框架（Pipe/Parallel/Async/Switch + Hook AOP + Future；消费方 0 仓，最后 breaking v0.4.0） |
+| `.`（根包） | Experimental | v0.13.0 | 组合式流程编排框架（Pipe/Parallel/Async/Switch + Hook AOP + Future；消费方 0 仓；v0.13.0 起 UnboundedConcurrency 改非零哨兵 -1、NewAsync/NewParallel 对 0/非法负值构造期 panic、SwitchFlow.Run 启动快照分支表、Add 拒 nil Runnable） |
 
 `since`（承诺起点）的口径 = **当前级别承诺的起点**：最后一次已公告 breaking
 的**下一发布版**；从未 breaking 的包取首次落地的已发布版本。根包自 v0.1.0
-首发落地，最后一次已公告 breaking 是 v0.4.0（#84 After 改逆注册序、#82
-取消豁免判据改测调用方 ctx，均 CHANGELOG 公告迁移）；其后首个已发布版本是
-v0.10.1（v0.4.0 → v0.10.1：误贴 tag 已按「接受为最新」处理并在 CHANGELOG
-自披露，版本线自 v0.10.1 起跟版）。复算方法：
+首发落地，历史已公告 breaking 包括 v0.4.0（#84 After 改逆注册序、#82
+取消豁免判据改测调用方 ctx）与 v0.13.0（UnboundedConcurrency 改 -1 非零哨兵、
+`NewAsync`/`NewParallel` 对 0/非法负值构造期 panic、`SwitchFlow.Run` 启动
+瞬间快照分支表、各 Flow `Add` 拒 nil Runnable 构造期 panic）。`since` 记
+本波目标发布版本 v0.13.0（v0.4.0 之后曾以 v0.10.1 作承诺起点，本波随新
+breaking 前移）。复算方法：
 
 ```sh
 sha=$(git log --diff-filter=A --format=%H -- . | tail -1)
@@ -52,9 +54,11 @@ HEAD 源码里 `github.com/oekit/workflow` 及其子包的 import（生产 impor
 
 - **根包 `.`**：实测生产/测试消费方均为 **0 仓**。历史 breaking 密集
   （v0.3.7 `RunAsync` 取消兜底上抛 context 错误、v0.4.0 After 逆注册序 +
-  #82 豁免判据收紧，均 CHANGELOG 公告），判据面尚在收敛；按口径书
-  「生产消费方为零的包默认标 Experimental」定级，承诺起点按唯一公式记
-  v0.4.0 的下一发布版 v0.10.1。有生产下游接手时再按「消费方计数 + 判据
+  #82 豁免判据收紧，均 CHANGELOG 公告；v0.13.0 起 `UnboundedConcurrency`
+  改非零哨兵 -1、`NewAsync`/`NewParallel` 对 0/非法负值构造期 panic、
+  `SwitchFlow.Run` 启动快照分支表、`Add` 拒 nil Runnable），判据面尚在
+  收敛；按口径书「生产消费方为零的包默认标 Experimental」定级，承诺起点
+  记本波目标发布版本 v0.13.0。有生产下游接手时再按「消费方计数 + 判据
   成熟度」两把尺评估晋升（级别变更 ⇒ since 更新为新级别生效的发布版本）。
 
 Stable 承诺（本仓暂无）将覆盖：导出符号的存在性、签名、文档化的可观测

@@ -66,6 +66,9 @@ func (s *SwitchFlow) Case(key string, runnable Runnable) (*SwitchFlow, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.runnables == nil {
+		panic("workflow: SwitchFlow.Case called on zero-value SwitchFlow; use NewSwitch")
+	}
 	if _, dup := s.runnables[key]; dup {
 		flowLog.Warn("switch case key overridden by later Case call",
 			"key", key, "new_type", fmt.Sprintf("%T", runnable))
@@ -93,24 +96,19 @@ func (s *SwitchFlow) SetHookManager(hm *HookManager) {
 // "Hook 或 Runnable 的 panic 会被捕获"契约对齐,2026-09-06 复审修复:
 // 原实现裸调 switchFunc,分支选择函数 panic 直接炸穿调用方）。
 func (s *SwitchFlow) Run(ctx context.Context) error {
-	s.mu.Lock()
-	hm := s.hookManager
-	s.mu.Unlock()
-	return s.runWithHooks(ctx, hm)
+	return s.runWithHooks(ctx, nil)
 }
 
 // runWithHooks 以显式 HookManager 执行本次流程（#83，见 PipeFlow 同名
 // 方法注释）：嵌套执行用父流程快照的 manager，不受 SetHookManager 穿透。
 func (s *SwitchFlow) runWithHooks(ctx context.Context, hm *HookManager) error {
 	ctx = orBackground(ctx)
+	// 启动瞬间在锁内快照分支表与 HookManager：switchFunc 返回后只查
+	// 快照，Run 期间新增/覆盖的分支不影响本次执行（下次 Run 生效）。
+	branches, ownHM := s.snapshot()
 	// 检查 context
 	if err := ctx.Err(); err != nil {
 		return pkgerrors.Wrapf(err, "workflow: cancelled")
-	}
-
-	// 检查 SwitchFunc
-	if s.switchFunc == nil {
-		return pkgerrors.New("workflow: switch function not set")
 	}
 
 	// 获取分支 key（panic 转 error）
@@ -119,9 +117,8 @@ func (s *SwitchFlow) runWithHooks(ctx context.Context, hm *HookManager) error {
 		return err
 	}
 
-	// 查找分支（#46：加锁读取分支与 HookManager 的瞬时快照，
-	// 与并发 Case/SetHookManager 互不构成数据竞争）
-	runnable, ownHM, exists := s.branch(key)
+	// 查找分支（快照语义，与并发 Case/SetHookManager 互不构成数据竞争）
+	runnable, exists := branches[key]
 	if !exists {
 		return pkgerrors.Newf("workflow: no such branch: %s", key)
 	}
@@ -132,12 +129,15 @@ func (s *SwitchFlow) runWithHooks(ctx context.Context, hm *HookManager) error {
 	return safeRun(ctx, runnable, hm)
 }
 
-// branch 加锁读取 key 对应的分支与当前 HookManager。
-func (s *SwitchFlow) branch(key string) (runnable Runnable, hm *HookManager, exists bool) {
+// snapshot 在锁内克隆分支表并读取当前 HookManager（#46 快照语义）。
+func (s *SwitchFlow) snapshot() (map[string]Runnable, *HookManager) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	runnable, exists = s.runnables[key]
-	return runnable, s.hookManager, exists
+	branches := make(map[string]Runnable, len(s.runnables))
+	for key, runnable := range s.runnables {
+		branches[key] = runnable
+	}
+	return branches, s.hookManager
 }
 
 // selectBranch 调 switchFunc 并捕获 panic（#97：经 pkg errors.Recovered
