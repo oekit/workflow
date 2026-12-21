@@ -62,6 +62,13 @@
 // 集合为准，新注册的 hook 对后续快照可见；Hook 实现仍须并发安全且自担
 // 幂等。
 //
+// 并发上限经 NewAsync/NewParallel 的 maxProcs 指定：正数为并发上限；
+// 显式哨兵 UnboundedConcurrency（-1）表示无界（首跑 WARN 一次）；0 与
+// 其他负值为构造期非法值，直接 panic（零值 0 不再隐式表示无界）。各
+// Flow 的 Add 拒绝 nil Runnable（构造期 panic，避免运行期才在 safeRun
+// 内炸开）；SwitchFlow.Case 对零值 SwitchFlow 报明确 panic 提示使用
+// NewSwitch。
+//
 // # Hook AOP
 //
 // Before 按注册序触发、After 按逆注册序触发（洋葱配对，#84）：注册序

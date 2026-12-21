@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -67,6 +68,11 @@ func (b *flowBase) drainGrace() time.Duration {
 func (b *flowBase) add(tasks ...Runnable) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	for i, r := range tasks {
+		if r == nil {
+			panic(fmt.Sprintf("workflow: Add: nil Runnable at index %d", i))
+		}
+	}
 	b.runnables = append(b.runnables, tasks...)
 	for _, r := range tasks {
 		setHookManagerByRunnable(r, b.hookManager)

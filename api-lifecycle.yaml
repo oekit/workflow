@@ -47,8 +47,8 @@ version: 1
 packages:
   - pkg: .
     level: Experimental
-    since: v0.10.1
-    reason: 组合式流程编排框架（Pipe/Parallel/Async/Switch 四类 Flow + Runnable + Hook AOP + Future），全部生产代码住模块根包。实测消费方 0 仓（工作区 22 仓 + 跨 org 候选全扫零 import，oekit/matrix.go 元数据字符串不算）。历史 breaking 密集（v0.3.7 RunAsync 取消兜底、v0.4.0 After 逆注册序 + #82 豁免判据收紧，均 CHANGELOG 公告）⇒ 判据面尚在收敛；消费方为零按口径书默认 Experimental，since 按唯一公式记最后 breaking v0.4.0 的下一发布版 v0.10.1。有生产下游接手时再按「消费方计数 + 判据成熟度」两把尺评估晋升（级别变更 ⇒ since 更新为新级别生效的发布版本）。
+    since: v0.13.0
+    reason: 组合式流程编排框架（Pipe/Parallel/Async/Switch 四类 Flow + Runnable + Hook AOP + Future），全部生产代码住模块根包。实测消费方 0 仓（工作区 22 仓 + 跨 org 候选全扫零 import，oekit/matrix.go 元数据字符串不算）。历史 breaking 密集（v0.3.7 RunAsync 取消兜底、v0.4.0 After 逆注册序 + #82 豁免判据收紧，均 CHANGELOG 公告）；v0.13.0 再公告 breaking：UnboundedConcurrency 改为非零哨兵 -1、NewAsync/NewParallel 对 0 与其他负值构造期 panic（零值 0 不再隐式无界）、SwitchFlow.Run 启动瞬间快照分支表（选择期间新增/覆盖不影响本次 Run）、Add 拒 nil Runnable 构造期 panic ⇒ 判据面尚在收敛；消费方为零按口径书默认 Experimental，since 记本波目标发布版本 v0.13.0。有生产下游接手时再按「消费方计数 + 判据成熟度」两把尺评估晋升（级别变更 ⇒ since 更新为新级别生效的发布版本）。
 
 # 本波无 Deprecated 包，也无已标 // Deprecated: 的导出符号——symbols 段留空。
 symbols:

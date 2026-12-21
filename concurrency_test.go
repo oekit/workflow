@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -229,7 +230,7 @@ func TestNestedFlow_SetHookManagerDuringRun_NoPenetration(t *testing.T) {
 			return c, 2
 		}},
 		{"async", func() (Runnable, int32) {
-			c := NewAsync(0)
+			c := NewAsync(2)
 			c.Add(&mockRunnable{name: "taskA"}, &mockRunnable{name: "taskB"})
 			return c, 2
 		}},
@@ -344,11 +345,14 @@ func (b *blindTask) Run(ctx context.Context) error {
 	return nil
 }
 
-// TestUnboundedConcurrency_FirstRunWarnsOnce 钉住 #243 P2：maxProcs<=0 的
-// 无界档在每个流程实例的首次执行时 WARN 一次（原子去重）；显式上限不告警。
-// 无界执行语义本身不变（缺省行为不回退）。
+// TestUnboundedConcurrency_FirstRunWarnsOnce 钉住 #243 P2：显式无界哨兵
+// UnboundedConcurrency 在每个流程实例的首次执行时 WARN 一次（原子去重）；
+// 显式上限不告警。无界执行语义本身不变（缺省行为不回退）。
 func TestUnboundedConcurrency_FirstRunWarnsOnce(t *testing.T) {
-	a := NewAsync(UnboundedConcurrency) // 显式无界常量：0（<=0 等效）
+	if UnboundedConcurrency == 0 {
+		t.Fatal("UnboundedConcurrency must be a non-zero sentinel")
+	}
+	a := NewAsync(UnboundedConcurrency)
 	a.Add(&okTask{})
 	if err := a.Run(context.Background()); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -358,7 +362,7 @@ func TestUnboundedConcurrency_FirstRunWarnsOnce(t *testing.T) {
 	}
 
 	// RunAsync / RunAsyncWithResults 两入口同面
-	a2 := NewAsync(0)
+	a2 := NewAsync(UnboundedConcurrency)
 	a2.Add(&okTask{})
 	if err := a2.RunAsync(context.Background()).Wait(context.Background()); err != nil {
 		t.Fatalf("RunAsync: %v", err)
@@ -366,7 +370,7 @@ func TestUnboundedConcurrency_FirstRunWarnsOnce(t *testing.T) {
 	if !a2.unbounded.warned.Load() {
 		t.Fatal("RunAsync must WARN for unbounded concurrency")
 	}
-	a3 := NewAsync(-1) // 负值与 0 等效
+	a3 := NewAsync(UnboundedConcurrency)
 	a3.Add(&okTask{})
 	for range a3.RunAsyncWithResults(context.Background()) {
 	}
@@ -374,7 +378,7 @@ func TestUnboundedConcurrency_FirstRunWarnsOnce(t *testing.T) {
 		t.Fatal("RunAsyncWithResults must WARN for unbounded concurrency")
 	}
 
-	p := NewParallel(0)
+	p := NewParallel(UnboundedConcurrency)
 	p.Add(&okTask{})
 	if err := p.Run(context.Background()); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -392,6 +396,167 @@ func TestUnboundedConcurrency_FirstRunWarnsOnce(t *testing.T) {
 	if bounded.unbounded.warned.Load() {
 		t.Fatal("explicit limit must not WARN")
 	}
+}
+
+// TestNewFlow_InvalidMaxProcsPanics 钉住零值 0 / 非法负值构造期 fail-fast：
+// 0 不再隐式表示无界，仅显式哨兵 UnboundedConcurrency 合法。
+func TestNewFlow_InvalidMaxProcsPanics(t *testing.T) {
+	cases := []struct {
+		name string
+		fn   func()
+	}{
+		{"NewAsync(0)", func() { NewAsync(0) }},
+		{"NewAsync(-2)", func() { NewAsync(-2) }},
+		{"NewParallel(0)", func() { NewParallel(0) }},
+		{"NewParallel(-2)", func() { NewParallel(-2) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				r := recover()
+				if r == nil {
+					t.Fatalf("%s must panic", tc.name)
+				}
+				if msg, ok := r.(string); !ok || !strings.Contains(msg, "maxProcs") {
+					t.Fatalf("%s panic = %v, want message mentioning maxProcs", tc.name, r)
+				}
+			}()
+			tc.fn()
+		})
+	}
+	// 显式哨兵与正数合法（不 panic）
+	_ = NewAsync(UnboundedConcurrency)
+	_ = NewParallel(UnboundedConcurrency)
+	_ = NewAsync(1)
+	_ = NewParallel(1)
+}
+
+// TestFlow_AddNilRunnablePanics 钉住 flowBase.add 对 nil Runnable 的构造期
+// fail-fast panic（此前 nil 延迟到 Run 时在 safeRun 内 panic），且不污染
+// 既有任务表。
+func TestFlow_AddNilRunnablePanics(t *testing.T) {
+	t.Run("pipe", func(t *testing.T) {
+		p := NewPipe()
+		p.Add(&okTask{})
+		expectPanicContains(t, "nil Runnable", func() { p.Add(&okTask{}, nil) })
+		if got := len(p.runnables); got != 1 {
+			t.Fatalf("rejected Add must not mutate tasks, got %d", got)
+		}
+	})
+	t.Run("parallel", func(t *testing.T) {
+		p := NewParallel(2)
+		expectPanicContains(t, "nil Runnable", func() { p.Add(nil) })
+		if got := len(p.runnables); got != 0 {
+			t.Fatalf("rejected Add must not mutate tasks, got %d", got)
+		}
+	})
+	t.Run("async", func(t *testing.T) {
+		a := NewAsync(2)
+		expectPanicContains(t, "nil Runnable", func() { a.Add(&okTask{}, nil) })
+		if got := len(a.runnables); got != 0 {
+			t.Fatalf("rejected Add must not mutate tasks, got %d", got)
+		}
+	})
+}
+
+// TestSwitchFlow_SnapshotAtRunStart 钉住 Run 启动即快照分支表：switchFunc
+// 阻塞选择期间的新增/覆盖分支不得影响本次 Run（此前 switchFunc 返回后读
+// 实时 map，与快照文档矛盾）。
+func TestSwitchFlow_SnapshotAtRunStart(t *testing.T) {
+	t.Run("override selected key during selection", func(t *testing.T) {
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		originalRan := &atomic.Int32{}
+		overrideRan := &atomic.Int32{}
+		sw := mustSwitch(t, func(context.Context) string {
+			once.Do(func() { close(entered) })
+			<-release
+			return "main"
+		})
+		mustCase(t, sw, "main", &mockRunnable{name: "original", counter: originalRan})
+
+		runDone := make(chan error, 1)
+		go func() { runDone <- sw.Run(context.Background()) }()
+		<-entered // 快照已取、正在 switchFunc 内
+		mustCase(t, sw, "main", &mockRunnable{name: "override", counter: overrideRan})
+		close(release)
+
+		if err := <-runDone; err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if got := originalRan.Load(); got != 1 {
+			t.Errorf("in-flight Run must use snapshotted branch, original ran %d times", got)
+		}
+		if got := overrideRan.Load(); got != 0 {
+			t.Errorf("branch overridden during selection must not run in-flight, ran %d times", got)
+		}
+
+		// 下次 Run 生效（release 已关闭，switchFunc 立即返回）
+		if err := sw.Run(context.Background()); err != nil {
+			t.Fatalf("second Run: %v", err)
+		}
+		if got := overrideRan.Load(); got != 1 {
+			t.Errorf("second Run must use overridden branch, ran %d times", got)
+		}
+	})
+
+	t.Run("new branch added during selection", func(t *testing.T) {
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		lateRan := &atomic.Int32{}
+		sw := mustSwitch(t, func(context.Context) string {
+			once.Do(func() { close(entered) })
+			<-release
+			return "late"
+		})
+
+		runDone := make(chan error, 1)
+		go func() { runDone <- sw.Run(context.Background()) }()
+		<-entered
+		mustCase(t, sw, "late", &mockRunnable{name: "late", counter: lateRan})
+		close(release)
+
+		if err := <-runDone; err == nil {
+			t.Fatal("in-flight Run must not see branch added during selection")
+		}
+		if got := lateRan.Load(); got != 0 {
+			t.Errorf("late branch must not run in-flight, ran %d times", got)
+		}
+
+		// 下次 Run 生效
+		if err := sw.Run(context.Background()); err != nil {
+			t.Fatalf("second Run: %v", err)
+		}
+		if got := lateRan.Load(); got != 1 {
+			t.Errorf("second Run must pick up late branch, ran %d times", got)
+		}
+	})
+}
+
+// TestSwitchFlow_ZeroValueCasePanicsClearly 钉住零值 SwitchFlow.Case 不得
+// 写入 nil map 抛运行时裸 panic，而是明确提示使用 NewSwitch。
+func TestSwitchFlow_ZeroValueCasePanicsClearly(t *testing.T) {
+	var zero SwitchFlow
+	expectPanicContains(t, "use NewSwitch", func() {
+		_, _ = zero.Case("k", &okTask{})
+	})
+}
+
+func expectPanicContains(t *testing.T, want string, fn func()) {
+	t.Helper()
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatalf("expected panic containing %q, got no panic", want)
+		}
+		msg := fmt.Sprint(r)
+		if !strings.Contains(msg, want) {
+			t.Fatalf("panic = %q, want containing %q", msg, want)
+		}
+	}()
+	fn()
 }
 
 // TestWithCancelDrainGrace_BoundsCancelWait 钉住 #243 P3：取消收尾宽限提为
