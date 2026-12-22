@@ -36,8 +36,9 @@ func (h *sequenceHook) Before(ctx context.Context, r Runnable) error {
 	return nil
 }
 
-func (h *sequenceHook) After(ctx context.Context, r Runnable, err error) {
+func (h *sequenceHook) After(ctx context.Context, r Runnable, err error) error {
 	h.events.add(h.name + ".After")
+	return nil
 }
 
 // TestHook_NestedOnionSequence 集成钉（#81+#84）：父子两层、双 hook 的完整
@@ -96,7 +97,7 @@ func TestHookManager_AddConcurrentWithReaders(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < 500; j++ {
 				_ = hm.Before(context.Background(), &okTask{})
-				hm.After(context.Background(), &okTask{}, nil)
+				_ = hm.After(context.Background(), &okTask{}, nil)
 				_ = hm.Len()
 			}
 		}()

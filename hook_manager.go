@@ -56,10 +56,10 @@ func (m *HookManager) Before(ctx context.Context, r Runnable) error {
 // Before 正序开、After 逆序关）。
 // 这是无配对信息的直调入口：对全部 hook 触发。safeRun 执行路径不走本
 // 方法——其 After 与 Before 逐 hook 配对触发（见 afterRun，#81）。
-// 单个 hook 的 After panic 被逐 hook recover（聚合为 error，执行路径由
-// safeRun 上报；本入口丢弃）。
-func (m *HookManager) After(ctx context.Context, r Runnable, err error) {
-	_ = m.afterRun(ctx, r, err, m.Len())
+// 单个 hook 的 After 返回的 error 与 panic（逐 hook recover）均聚合为
+// error 返回，不再静默丢弃；任一 hook 失败/panic 不截断后续 hook。
+func (m *HookManager) After(ctx context.Context, r Runnable, err error) error {
+	return m.afterRun(ctx, r, err, m.Len())
 }
 
 // beforeRun 按注册顺序依次调用所有 Hook 的 Before，遇首个错误短路。
@@ -106,15 +106,16 @@ func callHookBefore(ctx context.Context, h Hook, r Runnable) (err error) {
 	return h.Before(ctx, r)
 }
 
-// callHookAfter 调用单个 hook 的 After 并把 panic 转为 error（#81/#97）。
+// callHookAfter 调用单个 hook 的 After，并把 panic 转为 error 与原
+// error join 返回（#81/#97）：After 失败与 panic 均不静默丢弃，也不
+// 截断后续 hook 的 After。
 func callHookAfter(ctx context.Context, h Hook, r Runnable, err error) (aerr error) {
 	defer func() {
 		if rp := recover(); rp != nil {
-			aerr = panicError("after hook panic", rp)
+			aerr = errors.Join(aerr, panicError("after hook panic", rp))
 		}
 	}()
-	h.After(ctx, r, err)
-	return nil
+	return h.After(ctx, r, err)
 }
 
 // Len 返回 Hook 数量。
