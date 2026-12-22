@@ -2,6 +2,11 @@
 
 由 ekit v0.34.0（git.enjoye.top/enjoydream/ekit，冻结维护）拆分而来。所有 notable 变更记录如下。
 
+## [v0.13.0] — 2026-12-22
+
+- BREAKING: UnboundedConcurrency 由 0 改为显式非零哨兵 -1；NewAsync/NewParallel 对 maxProcs=0 或其他负值构造期 panic（零值不再隐式无界）
+fix(switch): Run 启动时快照分支 map 与 HookManager（执行期新增分支不影响本次 Run）；删除不可达 nil 检查、零值 Case 明确 panic；flowBase.add 拒绝 nil Runnable
+
 ## [v0.12.0] — 2026-12-20
 
 - BREAKING: Switch 构造期拒 nil（原 panic 形态改为 error 返回，构造失败不再中断进程）（#243）；feat(async): 无界并发档首跑 WARN + 显式 UnboundedConcurrency=0 常量，误用无界档不再静默；feat: 取消收尾宽限提为流程级 option WithCancelDrainGrace（#243）
