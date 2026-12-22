@@ -28,16 +28,17 @@ level 与标记不一致 / 标记缺失或重复 ⇒ 红），并开启 `--check
 
 | 包 | 级别 | since | 说明 |
 |---|---|---|---|
-| `.`（根包） | Experimental | v0.13.0 | 组合式流程编排框架（Pipe/Parallel/Async/Switch + Hook AOP + Future；消费方 0 仓；v0.13.0 起 UnboundedConcurrency 改非零哨兵 -1、NewAsync/NewParallel 对 0/非法负值构造期 panic、SwitchFlow.Run 启动快照分支表、Add 拒 nil Runnable） |
+| `.`（根包） | Experimental | v0.14.0 | 组合式流程编排框架（Pipe/Parallel/Async/Switch + Hook AOP + Future；消费方 0 仓；v0.13.0 起 UnboundedConcurrency 改非零哨兵 -1、NewAsync/NewParallel 对 0/非法负值构造期 panic、SwitchFlow.Run 启动快照分支表、Add 拒 nil Runnable；v0.14.0 起 Hook.After/HookManager.After 返回 error，After 失败与 panic 聚合上报） |
 
 `since`（承诺起点）的口径 = **当前级别承诺的起点**：最后一次已公告 breaking
 的**下一发布版**；从未 breaking 的包取首次落地的已发布版本。根包自 v0.1.0
 首发落地，历史已公告 breaking 包括 v0.4.0（#84 After 改逆注册序、#82
-取消豁免判据改测调用方 ctx）与 v0.13.0（UnboundedConcurrency 改 -1 非零哨兵、
+取消豁免判据改测调用方 ctx）、v0.13.0（UnboundedConcurrency 改 -1 非零哨兵、
 `NewAsync`/`NewParallel` 对 0/非法负值构造期 panic、`SwitchFlow.Run` 启动
-瞬间快照分支表、各 Flow `Add` 拒 nil Runnable 构造期 panic）。`since` 记
-本波目标发布版本 v0.13.0（v0.4.0 之后曾以 v0.10.1 作承诺起点，本波随新
-breaking 前移）。复算方法：
+瞬间快照分支表、各 Flow `Add` 拒 nil Runnable 构造期 panic）与 v0.14.0
+（`Hook.After` 签名增加 error 返回值、`HookManager.After` 返回聚合 error，
+After 失败/panic 不再静默丢弃，`Flow.Run` 按 #62 口径 join）。`since` 记
+本波目标发布版本 v0.14.0。复算方法：
 
 ```sh
 sha=$(git log --diff-filter=A --format=%H -- . | tail -1)
@@ -56,10 +57,11 @@ HEAD 源码里 `github.com/oekit/workflow` 及其子包的 import（生产 impor
   （v0.3.7 `RunAsync` 取消兜底上抛 context 错误、v0.4.0 After 逆注册序 +
   #82 豁免判据收紧，均 CHANGELOG 公告；v0.13.0 起 `UnboundedConcurrency`
   改非零哨兵 -1、`NewAsync`/`NewParallel` 对 0/非法负值构造期 panic、
-  `SwitchFlow.Run` 启动快照分支表、`Add` 拒 nil Runnable），判据面尚在
-  收敛；按口径书「生产消费方为零的包默认标 Experimental」定级，承诺起点
-  记本波目标发布版本 v0.13.0。有生产下游接手时再按「消费方计数 + 判据
-  成熟度」两把尺评估晋升（级别变更 ⇒ since 更新为新级别生效的发布版本）。
+  `SwitchFlow.Run` 启动快照分支表、`Add` 拒 nil Runnable；v0.14.0 起
+  `Hook.After`/`HookManager.After` 返回 error，After 失败与 panic 聚合上报），
+  判据面尚在收敛；按口径书「生产消费方为零的包默认标 Experimental」定级，
+  承诺起点记本波目标发布版本 v0.14.0。有生产下游接手时再按「消费方计数
+  + 判据成熟度」两把尺评估晋升（级别变更 ⇒ since 更新为新级别生效的发布版本）。
 
 Stable 承诺（本仓暂无）将覆盖：导出符号的存在性、签名、文档化的可观测
 语义。不覆盖：未导出符号、内部实现、日志/错误文案的逐字措辞（除非 godoc

@@ -22,15 +22,15 @@ type panicBeforeHook struct {
 	sentinel error
 }
 
-func (h *panicBeforeHook) Before(context.Context, Runnable) error { panic(h.sentinel) }
-func (h *panicBeforeHook) After(context.Context, Runnable, error) {}
+func (h *panicBeforeHook) Before(context.Context, Runnable) error       { panic(h.sentinel) }
+func (h *panicBeforeHook) After(context.Context, Runnable, error) error { return nil }
 
 type panicAfterHook struct {
 	sentinel error
 }
 
-func (h *panicAfterHook) Before(context.Context, Runnable) error { return nil }
-func (h *panicAfterHook) After(context.Context, Runnable, error) { panic(h.sentinel) }
+func (h *panicAfterHook) Before(context.Context, Runnable) error       { return nil }
+func (h *panicAfterHook) After(context.Context, Runnable, error) error { panic(h.sentinel) }
 
 // assertPanicCarrier 校验错误链同时满足 #97 的两个承诺：panic 值是 error
 // 时身份透传（errors.Is 穿透），且收编载体可被 errors.As 取回（栈在场）。

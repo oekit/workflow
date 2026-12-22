@@ -45,7 +45,8 @@ err := p.Run(ctx)
 `HookManager` 注册 Before/After/成功/失败钩子，自动递归传播到所有子流程——
 审计日志、链路打点、熔断注入都不用改业务步骤。生命周期为洋葱模型：Before
 正序、After 逆序（LIFO）回放，且与 Before 严格配对（未执行 Before 的 Hook
-不收 After）。
+不收 After）。`Hook.After` 返回 error：After 失败与 panic 均聚合上报，
+`Flow.Run` 按 join 口径与任务错误一并返回（不会静默丢弃，也不顶掉根因）。
 
 ## 边界
 

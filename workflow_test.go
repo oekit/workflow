@@ -43,8 +43,9 @@ func (m *mockHook) Before(ctx context.Context, r Runnable) error {
 	return nil
 }
 
-func (m *mockHook) After(ctx context.Context, r Runnable, err error) {
+func (m *mockHook) After(ctx context.Context, r Runnable, err error) error {
 	m.afterCount.Add(1)
+	return nil
 }
 
 func TestPipeFlow_Success(t *testing.T) {
@@ -655,8 +656,9 @@ func (h *rejectHook) Before(context.Context, Runnable) error {
 	return errors.New("auth denied")
 }
 
-func (h *rejectHook) After(context.Context, Runnable, error) {
+func (h *rejectHook) After(context.Context, Runnable, error) error {
 	h.afterCount.Add(1)
+	return nil
 }
 
 // TestHookManager_AfterOnlyForHooksWithExecutedBefore 是 #81 的回归钉：
@@ -703,8 +705,9 @@ func (h *orderHook) Before(context.Context, Runnable) error {
 	return nil
 }
 
-func (h *orderHook) After(context.Context, Runnable, error) {
+func (h *orderHook) After(context.Context, Runnable, error) error {
 	*h.order = append(*h.order, "after:"+h.name)
+	return nil
 }
 
 // TestHookManager_AfterReverseOrder 是 #84 的回归钉：AOP/中间件洋葱模型
@@ -825,8 +828,9 @@ func (h *countingHook) Before(ctx context.Context, r Runnable) error {
 	return nil
 }
 
-func (h *countingHook) After(ctx context.Context, r Runnable, err error) {
+func (h *countingHook) After(ctx context.Context, r Runnable, err error) error {
 	h.onAfter()
+	return nil
 }
 
 // ---- #243：构造期拒 nil 的测试装配 helper ----

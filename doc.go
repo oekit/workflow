@@ -73,7 +73,9 @@
 //
 // Before 按注册序触发、After 按逆注册序触发（洋葱配对，#84）：注册序
 // [LogHook, MetricsHook] 时 Before 先 Log 后 Metrics，After 先 Metrics
-// 后 Log——span/事务类嵌套 hook 正确交叉关闭。
+// 后 Log——span/事务类嵌套 hook 正确交叉关闭。Hook.After 返回 error：
+// After 失败与 panic 均聚合上报（不静默丢弃，也不截断后续 hook），Flow
+// 执行路径按 #62 口径与任务错误 join，HookManager.After 直接返回聚合错误。
 //
 //	hook := workflow.NewHookManager()
 //	hook.Add(&LogHook{}, &MetricsHook{})

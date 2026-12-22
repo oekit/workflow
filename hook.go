@@ -14,5 +14,9 @@ type Hook interface {
 	// 短路拒绝的 Hook 自身仍会收到一次 After。触发顺序为逆注册序（#84：
 	// AOP 洋葱配对，Before 正序开、After 逆序关）。
 	// err 为 nil 表示执行成功，非 nil 表示执行失败。
-	After(ctx context.Context, r Runnable, err error)
+	//
+	// 返回 error 表示收尾失败：HookManager.After 聚合返回；Flow 执行路径
+	// 按 #62 口径与任务错误 join（不顶掉根因错误）。panic 同样被 recover
+	// 为 error 聚合，不再静默丢弃，也不截断后续 hook 的 After。
+	After(ctx context.Context, r Runnable, err error) error
 }
