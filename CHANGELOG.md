@@ -2,6 +2,10 @@
 
 由 ekit v0.34.0（git.enjoye.top/enjoydream/ekit，冻结维护）拆分而来。所有 notable 变更记录如下。
 
+## [v0.14.0] — 2026-12-22
+
+- BREAKING: Hook.After 返回 error、HookManager.After 返回聚合 error（After 失败/panic 不再静默丢弃）；safeRun 将 After 错误与任务错误 join（不截断后续 hook）；全仓 Hook 实现/测试/文档同步
+
 ## [v0.13.0] — 2026-12-22
 
 - BREAKING: UnboundedConcurrency 由 0 改为显式非零哨兵 -1；NewAsync/NewParallel 对 maxProcs=0 或其他负值构造期 panic（零值不再隐式无界）
