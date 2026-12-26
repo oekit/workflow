@@ -53,7 +53,7 @@ func (p *ParallelFlow) WithCancelDrainGrace(d time.Duration) *ParallelFlow {
 // 对称,2026-09-06 复审修复)。
 // 与 Run 并发调用是安全的：本次 Run 不感知并发新增的任务（快照语义）。
 func (p *ParallelFlow) Add(tasks ...Runnable) *ParallelFlow {
-	p.add(tasks...)
+	p.add(p, tasks...)
 	return p
 }
 

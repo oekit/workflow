@@ -147,7 +147,7 @@ func (a *AsyncFlow) warnUnbounded(flow string) {
 // 对称,2026-09-06 复审修复)。
 // 与各执行方法并发调用是安全的：本次执行不感知并发新增的任务（快照语义）。
 func (a *AsyncFlow) Add(tasks ...Runnable) *AsyncFlow {
-	a.add(tasks...)
+	a.add(a, tasks...)
 	return a
 }
 
