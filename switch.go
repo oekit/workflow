@@ -52,10 +52,14 @@ func NewSwitch(switchFunc SwitchFunc) (*SwitchFlow, error) {
 // 期拒绝，且不污染分支表（分支表里躺着必炸的分支是运行期地雷）。返回值
 // 在出错时仍是原流程（未修改），调用方检错后可继续装配其余分支。
 //
+// 环引用（分支自身即本流程，或经内置 Flow 成员关系可达本流程）同样在
+// 装配期报错、不入分支表（#262）：修复前临界区内对自身再取不可重入的
+// mu 会永久静默挂死。与 Run 并发调用是安全的：本次 Run 不感知并发新增的
+// 分支（快照语义）。
+//
 // 重复 key 后者覆盖前者（覆盖时 Warn 留痕——2026-12-10 第五波，对齐
 // setHookManagerByRunnable 的「遮蔽必须可见」先例：静默覆盖让分支表
 // 漂移成为盲区，godoc 的「静默」承诺由 Warn 升级为可观测）。
-// 与 Run 并发调用是安全的：本次 Run 不感知并发新增的分支（快照语义）。
 // 若分支本身是子流程,当前 HookManager 会同步传播给它(2026-09-06 复审修复)。
 //
 // ⚠️ BREAKING（#243，0.x 允许）：签名由 `*SwitchFlow` 改为
@@ -64,18 +68,46 @@ func (s *SwitchFlow) Case(key string, runnable Runnable) (*SwitchFlow, error) {
 	if runnable == nil {
 		return s, pkgerrors.Newf("workflow: Case %q: nil runnable", key)
 	}
+	flowAssemblyMu.Lock()
+	assemblyHeld := true
+	defer func() {
+		if assemblyHeld {
+			flowAssemblyMu.Unlock()
+		}
+	}()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.runnables == nil {
+	initialized := s.runnables != nil
+	s.mu.Unlock()
+	if !initialized {
 		panic("workflow: SwitchFlow.Case called on zero-value SwitchFlow; use NewSwitch")
 	}
+	if flowReaches(runnable, s) {
+		return s, pkgerrors.Newf("workflow: Case %q: flow contains itself", key)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, dup := s.runnables[key]; dup {
 		flowLog.Warn("switch case key overridden by later Case call",
 			"key", key, "new_type", fmt.Sprintf("%T", runnable))
 	}
 	s.runnables[key] = runnable
-	setHookManagerByRunnable(runnable, s.hookManager)
+	hm := s.hookManager
+	// 结构已提交：释放装配锁后再做 hook 传播（保持自身 mu 持有，原语义）。
+	flowAssemblyMu.Unlock()
+	assemblyHeld = false
+	setHookManagerByRunnable(runnable, hm)
 	return s, nil
+}
+
+// childRunnables 返回分支表快照（SwitchFlow 侧，供环检测遍历）。
+func (s *SwitchFlow) childRunnables() []Runnable {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Runnable, 0, len(s.runnables))
+	for _, r := range s.runnables {
+		out = append(out, r)
+	}
+	return out
 }
 
 // SetHookManager 设置 HookManager（用于嵌套传播）。

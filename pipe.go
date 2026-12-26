@@ -30,7 +30,7 @@ func NewPipe() *PipeFlow {
 // hook 均生效(2026-09-06 复审修复:原实现只在 SetHookManager 时传播)。
 // 与 Run 并发调用是安全的：本次 Run 不感知并发新增的步骤（快照语义）。
 func (p *PipeFlow) Add(steps ...Runnable) *PipeFlow {
-	p.add(steps...)
+	p.add(p, steps...)
 	return p
 }
 

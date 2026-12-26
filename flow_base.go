@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -60,22 +61,108 @@ func (b *flowBase) drainGrace() time.Duration {
 	return b.cancelDrainGrace
 }
 
+// flowAssemblyMu 串行化内置 Flow 的结构变更（Add/Case）与其环检测，
+// 让「可达性检查 + 成员写入」成为原子步骤（#262）：并发 a.Add(b) 与
+// b.Add(a) 不会双双通过检测把环写进流程图。加锁顺序恒为
+// flowAssemblyMu → flow.mu（结构提交后、hook 传播前即释放装配锁，
+// 保留原有持自身 mu 传播语义），不存在反向加锁路径。
+var flowAssemblyMu sync.Mutex
+
+// flowChildren 由内置 Flow 实现：返回子成员快照，供环检测遍历使用。
+// 外部自定义 Flow 视为不透明叶子，仅按身份判定直接自引用。
+type flowChildren interface {
+	childRunnables() []Runnable
+}
+
+// childRunnables 返回任务切片快照（flowBase 侧）。
+func (b *flowBase) childRunnables() []Runnable {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.runnables)
+}
+
+// sameRunnable 按动态类型与值判断两个对象是否同一（#262）。经反射规避
+// 不可比较动态类型（例如以值接收者实现 Flow 的切片类型）在接口比较时
+// 的运行时 panic。
+func sameRunnable(a, b any) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	if va.Type() != vb.Type() || !va.Type().Comparable() {
+		return false
+	}
+	return a == b
+}
+
+// flowReaches 报告从 start 出发沿内置 Flow 的成员关系是否可达 target
+// （含 start == target 的直接自环，以及任意深度的间接环）。遍历经
+// childRunnables 逐节点短暂取锁，绝不嵌套持有两把 flow.mu；调用方
+// 持有 flowAssemblyMu 保证结构稳定。visited 兼容共享子流程（DAG）。
+func flowReaches(start Runnable, target Flow) bool {
+	if sameRunnable(start, target) {
+		return true
+	}
+	root, ok := start.(flowChildren)
+	if !ok {
+		return false
+	}
+	visited := make(map[Runnable]struct{})
+	stack := root.childRunnables()
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if sameRunnable(cur, target) {
+			return true
+		}
+		children, ok := cur.(flowChildren)
+		if !ok {
+			continue
+		}
+		if _, seen := visited[cur]; seen {
+			continue
+		}
+		visited[cur] = struct{}{}
+		stack = append(stack, children.childRunnables()...)
+	}
+	return false
+}
+
 // add 注册任务并把当前 HookManager 传播给新成员，被各具体 Flow 的 Add
 // 包装成链式签名（Go 方法不支持类型参数，返回具体类型的链式入口须在
 // 具体类型上收口）。
 // 与各执行方法并发调用是安全的：本次执行以启动瞬间的任务快照为准（#46），
 // 并发新增的任务不影响本次执行（下次执行生效）。
-func (b *flowBase) add(tasks ...Runnable) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+//
+// 环引用（直接自加或间接构成环，含并发互加）在装配期 panic（#262）：
+// 修复前临界区内对自身再取不可重入的 mu 会永久静默挂死。
+func (b *flowBase) add(self Flow, tasks ...Runnable) {
 	for i, r := range tasks {
 		if r == nil {
 			panic(fmt.Sprintf("workflow: Add: nil Runnable at index %d", i))
 		}
 	}
-	b.runnables = append(b.runnables, tasks...)
+	flowAssemblyMu.Lock()
+	assemblyHeld := true
+	defer func() {
+		if assemblyHeld {
+			flowAssemblyMu.Unlock()
+		}
+	}()
 	for _, r := range tasks {
-		setHookManagerByRunnable(r, b.hookManager)
+		if flowReaches(r, self) {
+			panic("workflow: Add: flow contains itself")
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.runnables = append(b.runnables, tasks...)
+	hm := b.hookManager
+	// 结构已提交：释放装配锁后再做 hook 传播（保持自身 mu 持有，原语义）。
+	flowAssemblyMu.Unlock()
+	assemblyHeld = false
+	for _, r := range tasks {
+		setHookManagerByRunnable(r, hm)
 	}
 }
 

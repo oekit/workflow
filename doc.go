@@ -67,7 +67,9 @@
 // 其他负值为构造期非法值，直接 panic（零值 0 不再隐式表示无界）。各
 // Flow 的 Add 拒绝 nil Runnable（构造期 panic，避免运行期才在 safeRun
 // 内炸开）；SwitchFlow.Case 对零值 SwitchFlow 报明确 panic 提示使用
-// NewSwitch。
+// NewSwitch。流程图必须为无环图：Add/Case 对直接自引用或经内置 Flow 成员
+// 关系构成的间接环在装配期拒绝（Add panic，Case 返回 error），不进成员表
+// （#262，修复前自环会在临界区内二次锁定不可重入 mutex 永久静默挂死）。
 //
 // # Hook AOP
 //
