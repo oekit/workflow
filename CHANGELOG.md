@@ -2,6 +2,12 @@
 
 由 ekit v0.34.0（git.enjoye.top/enjoydream/ekit，冻结维护）拆分而来。所有 notable 变更记录如下。
 
+## [v0.14.1] — 2026-12-26
+
+- 修复流程自引用/并发互加导致的永久死锁：Add/Case 装配期显式拒绝直接及间接环引用并补回归测试（#262）
+
+关联问题单：workflow#262。
+
 ## [v0.14.0] — 2026-12-22
 
 - BREAKING: Hook.After 返回 error、HookManager.After 返回聚合 error（After 失败/panic 不再静默丢弃）；safeRun 将 After 错误与任务错误 join（不截断后续 hook）；全仓 Hook 实现/测试/文档同步
