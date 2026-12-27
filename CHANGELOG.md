@@ -2,6 +2,12 @@
 
 由 ekit v0.34.0（git.enjoye.top/enjoydream/ekit，冻结维护）拆分而来。所有 notable 变更记录如下。
 
+## [v0.14.2] — 2026-12-28
+
+- fix(flow): flowReaches 去重改用 sameRunnable 判等，消除切片型 Flow 装配 panic（#267）
+
+关联问题单：workflow#267。
+
 ## [v0.14.1] — 2026-12-26
 
 - 修复流程自引用/并发互加导致的永久死锁：Add/Case 装配期显式拒绝直接及间接环引用并补回归测试（#262）
