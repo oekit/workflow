@@ -252,3 +252,47 @@ func TestFlow_SharedChildDAGAllowed(t *testing.T) {
 		}
 	}
 }
+
+// sliceFlow 是以值接收者实现 Flow（与 flowChildren）的切片类型——#262 的
+// sameRunnable 注释点名的「不可比较动态类型」。接口值不可作 map 键。
+type sliceFlow []Runnable
+
+func (s sliceFlow) Run(ctx context.Context) error {
+	for _, r := range s {
+		if err := r.Run(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s sliceFlow) Hooks() *HookManager         { return nil }
+func (s sliceFlow) SetHookManager(*HookManager) {}
+func (s sliceFlow) childRunnables() []Runnable  { return s }
+
+// TestFlow_AddNestedSliceFlowNoPanic 回归钉：把嵌套的切片型 Flow 加入 Pipe
+// 不得 panic。旧实现 flowReaches 用 map[Runnable]struct{} 做 visited 去重，
+// 遇到不可比较动态类型直接 panic「hash of unhashable type」——而同文件的
+// sameRunnable 正是为这类类型做了反射规避，环检测的去重却把它绕了回来；
+// 只要外层流程的成员里有内层切片型 Flow（无需成环）就崩。
+func TestFlow_AddNestedSliceFlowNoPanic(t *testing.T) {
+	inner := sliceFlow{&okTask{}}
+	outer := sliceFlow{inner}
+	p := NewPipe()
+
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("Add(nested sliceFlow) panicked: %v", r)
+			}
+		}()
+		p.Add(outer)
+	}()
+
+	if got := len(p.runnables); got != 1 {
+		t.Fatalf("Add(nested sliceFlow) member count = %d, want 1", got)
+	}
+	if err := p.Run(context.Background()); err != nil {
+		t.Fatalf("Run after Add(nested sliceFlow): %v", err)
+	}
+}

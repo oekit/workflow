@@ -107,7 +107,12 @@ func flowReaches(start Runnable, target Flow) bool {
 	if !ok {
 		return false
 	}
-	visited := make(map[Runnable]struct{})
+	// visited 用切片 + sameRunnable 去重（身份判定单源）：此前是
+	// map[Runnable]struct{}，对不可比较动态类型（以值接收者实现 Flow 的
+	// 切片类型——正是 #262 引入 sameRunnable 要支持的形态）做键会 panic
+	// 「hash of unhashable type」，嵌套即崩。子流程数量级很小，线性查找
+	// 的代价可忽略。
+	var visited []Runnable
 	stack := root.childRunnables()
 	for len(stack) > 0 {
 		cur := stack[len(stack)-1]
@@ -119,10 +124,17 @@ func flowReaches(start Runnable, target Flow) bool {
 		if !ok {
 			continue
 		}
-		if _, seen := visited[cur]; seen {
+		seen := false
+		for _, v := range visited {
+			if sameRunnable(v, cur) {
+				seen = true
+				break
+			}
+		}
+		if seen {
 			continue
 		}
-		visited[cur] = struct{}{}
+		visited = append(visited, cur)
 		stack = append(stack, children.childRunnables()...)
 	}
 	return false
