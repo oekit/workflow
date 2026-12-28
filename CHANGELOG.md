@@ -2,6 +2,12 @@
 
 由 ekit v0.34.0（git.enjoye.top/enjoydream/ekit，冻结维护）拆分而来。所有 notable 变更记录如下。
 
+## [v0.14.3] — 2026-12-28
+
+- Add/Case nil 守卫补 typed-nil（#272）
+
+关联问题单：workflow#272。
+
 ## [v0.14.2] — 2026-12-28
 
 - fix(flow): flowReaches 去重改用 sameRunnable 判等，消除切片型 Flow 装配 panic（#267）
