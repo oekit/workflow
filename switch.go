@@ -47,7 +47,7 @@ func NewSwitch(switchFunc SwitchFunc) (*SwitchFlow, error) {
 
 // Case 添加一个分支。
 //
-// runnable 为 nil 构造期报错、不入分支表（#243）：nil 分支被选中时旧形态
+// runnable 为 nil（含 typed-nil）构造期报错、不入分支表（#243/#272）：nil 分支被选中时旧形态
 // 靠 safeRun 的 recover 把 nil 接口 panic 转成晦涩错误——装配错误应在装配
 // 期拒绝，且不污染分支表（分支表里躺着必炸的分支是运行期地雷）。返回值
 // 在出错时仍是原流程（未修改），调用方检错后可继续装配其余分支。
@@ -65,7 +65,7 @@ func NewSwitch(switchFunc SwitchFunc) (*SwitchFlow, error) {
 // ⚠️ BREAKING（#243，0.x 允许）：签名由 `*SwitchFlow` 改为
 // `(*SwitchFlow, error)`——链式装配变为逐环检错。
 func (s *SwitchFlow) Case(key string, runnable Runnable) (*SwitchFlow, error) {
-	if runnable == nil {
+	if isNilRunnable(runnable) {
 		return s, pkgerrors.Newf("workflow: Case %q: nil runnable", key)
 	}
 	flowAssemblyMu.Lock()
