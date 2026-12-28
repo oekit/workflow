@@ -95,6 +95,22 @@ func sameRunnable(a, b any) bool {
 	return a == b
 }
 
+// isNilRunnable 判定 r 是否为 nil（含 typed-nil）：接口恒等判定（r == nil）
+// 只挡无类型 nil，挡不住装了 nil 指针的接口值（如 (*PipeFlow)(nil)）——
+// 放行后环检测会对 nil 接收者调 childRunnables，在 b.mu.Lock() 上裸
+// nil-deref panic（workflow#272）。可 nil 的底层种类按 reflect.IsNil 同判。
+func isNilRunnable(r Runnable) bool {
+	if r == nil {
+		return true
+	}
+	v := reflect.ValueOf(r)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	}
+	return false
+}
+
 // flowReaches 报告从 start 出发沿内置 Flow 的成员关系是否可达 target
 // （含 start == target 的直接自环，以及任意深度的间接环）。遍历经
 // childRunnables 逐节点短暂取锁，绝不嵌套持有两把 flow.mu；调用方
@@ -150,7 +166,7 @@ func flowReaches(start Runnable, target Flow) bool {
 // 修复前临界区内对自身再取不可重入的 mu 会永久静默挂死。
 func (b *flowBase) add(self Flow, tasks ...Runnable) {
 	for i, r := range tasks {
-		if r == nil {
+		if isNilRunnable(r) {
 			panic(fmt.Sprintf("workflow: Add: nil Runnable at index %d", i))
 		}
 	}
