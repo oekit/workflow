@@ -2,6 +2,10 @@
 
 由 ekit v0.34.0（git.enjoye.top/enjoydream/ekit，冻结维护）拆分而来。所有 notable 变更记录如下。
 
+## [v0.14.4] — 2027-01-01
+
+- 矩阵依赖地板对齐：concurrency v0.55.4 → v0.55.8、logx v0.20.0 → v0.20.2、pkg v0.93.2 → v0.94.4；无 API 变更
+
 ## [v0.14.3] — 2026-12-28
 
 - Add/Case nil 守卫补 typed-nil（#272）
