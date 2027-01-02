@@ -3,6 +3,8 @@
 > 组合式流程编排——串行/并行/异步/条件分支 + Hook AOP
 > 当前版本：`v0.14.4` · module：`github.com/oekit/workflow` · org：[oekit = Open Easy Kit](https://oekit.github.io)
 
+> ⚠️ **本仓已冻结**：workflow 已并回 `oekit/core`，作为 `github.com/oekit/core/workflow` 子包（2027-01-02，core#425；core v0.26.0 起）。新代码请改用 `github.com/oekit/core/workflow`。
+
 ## 本仓包含
 `./`
 

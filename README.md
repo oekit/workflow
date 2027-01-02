@@ -1,5 +1,8 @@
 # workflow
 
+
+> ⚠️ **本仓已冻结（v0.14.4）**：workflow 已并回 `oekit/core`，作为 `github.com/oekit/core/workflow` 子包（2027-01-02，core#425；core v0.26.0 起）。本仓不再接收功能变更与发版；新代码请改用 `github.com/oekit/core/workflow`（API 与行为逐字不变）。
+
 > 组合式流程编排——四种流 + Hook AOP
 
 > 🌐 项目主页：**https://oekit.github.io/** · 名称由来：**O**pen **E**asy **Kit**（开源 · 易用 · 工具集合）
